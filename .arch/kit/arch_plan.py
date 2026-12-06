@@ -79,18 +79,45 @@ def skeleton(root, canon, feature, nouns=()):
     }
 
 
-def write_plan(root, canon, feature, nouns=(), force=False):
-    p = ac.arch_path(root, "plan.json")
+def plan_file(root, spec=None):
+    """The plan file: docs/specs/<spec>.plan.json when a spec is named, else the shared .arch/plan.json (PL-03)."""
+    if spec:
+        return Path(root) / "docs/specs" / f"{spec}.plan.json"
+    return ac.arch_path(root, "plan.json")
+
+
+def _reuse_errors(root, refs, prefix="plan.reuse"):
+    """A reuse reference must be a registered capability or an existing path."""
+    canon = ac.load_canon(root) or {}
+    caps = set((canon.get("capabilities") or {}).keys())
+    files = set(ac.list_files(root, canon.get("ignore", [])))
+    errs = []
+    for r in refs:
+        if (
+            r not in caps
+            and r not in files
+            and not any(f.startswith(str(r).rstrip("/") + "/") for f in files)
+        ):
+            errs.append(f"{prefix} '{r}' is neither a capability nor an existing path")
+    return errs
+
+
+def write_plan(root, canon, feature, nouns=(), force=False, spec=None):
+    p = plan_file(root, spec)
     if p.is_file() and not force:
         return p, False
-    ac.save_json(p, skeleton(root, canon, feature, nouns))
+    plan = skeleton(root, canon, feature, nouns)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    ac.save_json(p, plan)
+    if spec:
+        where = p.parent / f"{spec}.where.md"
+        where.write_text(where_section_draft(plan, nouns))
     return p, True
 
 
-def validate(root, plan_path=None):
+def validate(root, plan_path=None, spec=None):
     """(errors, needs_card)."""
-    plan = ac.load_json(plan_path or ac.arch_path(root, "plan.json"))
-    canon = ac.load_canon(root) or {}
+    plan = ac.load_json(plan_path or plan_file(root, spec))
     if plan is None:
         return ["no architecture plan: run arch-kit plan"], False
     errs = []
@@ -106,19 +133,55 @@ def validate(root, plan_path=None):
         isinstance(x, str) and x.strip() for x in plan["place"]
     ):
         errs.append("plan.place must list where new files go (path globs)")
-    caps = set((canon.get("capabilities") or {}).keys())
-    files = set(ac.list_files(root, canon.get("ignore", [])))
-    for r in plan["reuse"]:
-        if (
-            r not in caps
-            and r not in files
-            and not any(f.startswith(str(r).rstrip("/") + "/") for f in files)
-        ):
-            errs.append(
-                f"plan.reuse '{r}' is neither a capability nor an existing path"
-            )
+    errs.extend(_reuse_errors(root, plan["reuse"]))
     needs = bool(plan["new_shared_modules"] or plan["exceptions_needed"])
     return errs, needs
+
+
+def where_section_draft(plan, nouns=()):
+    """Draft 'Where this goes' section text from the plan's prescan candidates (PL-02)."""
+    cands = (plan.get("candidates") or {}).get("candidate_files") or []
+    caps = (plan.get("candidates") or {}).get("capabilities") or []
+    feature = plan.get("feature", "")
+    nouns_arg = f" --nouns {','.join(nouns)}" if nouns else ""
+    cap_lines = "\n".join(f"- `{c['capability']}`" for c in caps) or "- (none found)"
+    hit_lines = "\n".join(f"- `{c}`" for c in cands[:10]) or "- (none found)"
+    place_lines = (
+        "\n".join(f"- `{p}`" for p in (plan.get("place") or [])) or "- (to be chosen)"
+    )
+    new_lines = (
+        "\n".join(f"- `{m}`" for m in (plan.get("new_shared_modules") or []))
+        or "- none"
+    )
+    return (
+        "## Where this goes\n\n"
+        "### What already does this job\n"
+        f'Search: `python3 tools/arch-kit/arch_kit.py plan "{feature}"{nouns_arg}`\n'
+        "Capabilities that overlap:\n"
+        f"{cap_lines}\n"
+        "Candidate files:\n"
+        f"{hit_lines}\n\n"
+        "### The one place the new code goes\n"
+        f"{place_lines}\n\n"
+        "### Places rejected and why\n"
+        "- (to be filled in by the author)\n\n"
+        "### New shared module\n"
+        f"{new_lines}\n\n"
+        "### The one name a future developer would search for\n"
+        "- (to be filled in by the author)\n"
+    )
+
+
+def validate_where_section(root, text):
+    """Errors in a 'Where this goes' section: a reuse reference naming a file that does not exist (PL-02)."""
+    refs = []
+    for m in re.finditer(r"`([^`\n]+)`", text):
+        ref = m.group(1).strip()
+        if " " in ref:
+            continue
+        if "/" in ref or re.search(r"\.(py|ts|tsx|js|jsx|md|json|ya?ml)$", ref):
+            refs.append(ref)
+    return _reuse_errors(root, refs, prefix="where.reuse")
 
 
 def spec_block(spec_path):

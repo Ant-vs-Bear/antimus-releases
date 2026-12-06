@@ -285,6 +285,27 @@ VENDOR_RUFF = (
 )
 
 
+def write_vendor_ruff(d):
+    """Write the vendored kit's ruff file, then format the vendored copy in ruff's default style: a repository's own
+    pre-commit format check passes explicit files, which ignores the exclude above, so the copy must already be formatted."""
+    (d / ".arch" / "ruff.toml").write_text(VENDOR_RUFF)
+    try:
+        subprocess.run(
+            [
+                "ruff",
+                "format",
+                "--isolated",
+                "--no-force-exclude",
+                "-q",
+                str(d / ".arch" / "kit"),
+            ],
+            capture_output=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        pass  # no ruff here: the repository's own commit check then reports an unformatted copy
+
+
 def write_place_plan(d):
     """The adoption's own generated files (.lifecycle/) are its place list, so the place check does not fail them."""
     import json
@@ -334,7 +355,7 @@ def apply(rows, runner=gh):
             if (
                 not adopted.returncode
             ):  # a repository's own ruff hooks must not lint the generated kit
-                (d / ".arch" / "ruff.toml").write_text(VENDOR_RUFF)
+                write_vendor_ruff(d)
                 with open(d / ".arch" / "decisions.log", "a") as f:
                     f.write(f"{ac.today().isoformat()} {ADOPT_DECISION}\n")
                 write_place_plan(d)
@@ -441,7 +462,7 @@ def refresh(rows):
                     }
                 )
                 continue
-            (d / ".arch" / "ruff.toml").write_text(VENDOR_RUFF)
+            write_vendor_ruff(d)
             log = d / ".arch" / "decisions.log"
             if ADOPT_DECISION not in (log.read_text() if log.is_file() else ""):
                 with open(log, "a") as f:
@@ -453,7 +474,9 @@ def refresh(rows):
             n = source_count(d)
             if not canon.get("capabilities") and n > EMPTY_REGISTER_MIN_FILES:
                 base["register_empty"] = n
-                bp.write_text(json.dumps(base, indent=2, sort_keys=True) + "\n")
+                ac.save_baseline(
+                    bp, base
+                )  # one line per section: stays under the size gate
             msg = "ci: log the adoption decision, baseline the empty register (SPEC-ARCH-CHECK-FINDS-DUPLICATES-ON-ITS-OWN, Spec: avbos-systems#1286)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
             failed = None
             for st in (

@@ -35,6 +35,7 @@ import arch_hooks as hk
 import arch_lifecycle as lc
 import arch_move as mv
 import arch_plan as pl
+import arch_probe as pb
 import arch_survey as sv
 
 VERSION = "1.0"
@@ -65,20 +66,22 @@ def build_parser():
     p = sub.add_parser("plan")
     p.add_argument("feature", nargs="?", default="")
     p.add_argument("--nouns", default="")
+    p.add_argument("--spec", default="")
     p.add_argument("--validate", action="store_true")
     p.add_argument("--card", action="store_true")
     p.add_argument("--force", action="store_true")
     sb = sub.add_parser("spec-block")
     sb.add_argument("spec")
     cp = sub.add_parser("capability")
-    cp.add_argument("action", choices=["add", "symptoms"])
+    cp.add_argument("action", choices=["add", "symptoms", "probe", "run"])
     cp.add_argument("name")
     cp.add_argument("--canonical")
     cp.add_argument("--symptom", action="append", default=[])
     cp.add_argument("--ban", action="append", default=[])
     cp.add_argument("--allow", action="append", default=[])
     cp.add_argument("--note", default="")
-    cp.add_argument("--decision", required=True)
+    cp.add_argument("--probe")
+    cp.add_argument("--decision")
     mvp = sub.add_parser("move")
     mvp.add_argument("--decision", required=True)
     mvp.add_argument("--base")
@@ -208,8 +211,9 @@ def cmd_plan(root, a):
     if canon is None:
         print("no .arch/canon.yaml: run arch-kit adopt first")
         return 1
+    spec = a.spec or None
     if a.validate:
-        errs, needs = pl.validate(root)
+        errs, needs = pl.validate(root, spec=spec)
         print(
             "\n".join(errs)
             if errs
@@ -218,17 +222,21 @@ def cmd_plan(root, a):
         if a.card and not errs and needs:
             print(
                 "card:",
-                pl.founder_card(root, ac.load_json(ac.arch_path(root, "plan.json"))),
+                pl.founder_card(root, ac.load_json(pl.plan_file(root, spec))),
             )
         return 1 if errs else 0
     path, wrote = pl.write_plan(
-        root, canon, a.feature, [n for n in a.nouns.split(",") if n], a.force
+        root, canon, a.feature, [n for n in a.nouns.split(",") if n], a.force, spec
     )
     print(
         ("wrote " if wrote else "kept existing ")
         + str(path)
         + "\nOpen the candidate modules, then fill place, reuse, new_shared_modules, touches_legacy, exceptions_needed; then: arch-kit plan --validate"
     )
+    if spec:
+        where = path.parent / f"{spec}.where.md"
+        if where.is_file():
+            print("\n" + where.read_text())
     return 0
 
 
@@ -249,19 +257,46 @@ def cmd_digest(root, a):
 
 
 def cmd_capability(root, a):
+    if a.action == "run":
+        return cmd_capability_run(root, a)
+    if not a.decision:
+        print("refused: --decision is required")
+        return 1
     try:
-        written = (
-            cap.set_symptoms(root, a.name, a.symptom, a.decision)
-            if a.action == "symptoms"
-            else cap.add_capability(
+        if a.action == "symptoms":
+            written = cap.set_symptoms(root, a.name, a.symptom, a.decision)
+        elif a.action == "probe":
+            written = pb.set_probe(root, a.name, a.probe, a.decision)
+        else:
+            written = cap.add_capability(
                 root, a.name, a.canonical, a.ban, a.allow, a.note, a.decision
             )
-        )
     except ValueError as error:
         print(f"refused: {error}")
         return 1
     print("\n".join(written))
     return 0
+
+
+def cmd_capability_run(root, a):
+    """Print the state of a capability's stored probe (PB-01)."""
+    canon = ac.load_canon(root)
+    if canon is None:
+        print("this repo has not adopted the architect")
+        return 1
+    entry = canon["capabilities"].get(a.name)
+    if entry is None:
+        print(f"refused: capability {a.name!r} does not exist")
+        return 1
+    cmd = entry.get("probe")
+    if not cmd:
+        print(f"{a.name}: no probe stored")
+        return 1
+    state, output = pb.run_probe(cmd)
+    print(f"{a.name}: {state}")
+    if output:
+        print(output)
+    return 0 if state == pb.GREEN else 1
 
 
 def main(argv=None):

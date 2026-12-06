@@ -206,49 +206,10 @@ def spec_touches(root, base):
 
 
 def check_places(root, canon, base=None):
-    """New files must sit inside the architecture plan's place list (or carry an exception)."""
-    added, _ = ac.changed_files(root, ac.base_ref(root, base))
-    auto = canon.get("place_auto", AUTO_PLACE)
-    new = [
-        f
-        for f in added
-        if not ac.matches(f, ac.DEFAULT_IGNORE) and not ac.matches(f, auto)
-    ]
-    if not new:
-        return []
-    spec, touches = spec_touches(root, ac.base_ref(root, base))
-    if touches:
-        return [
-            sc.violation(
-                "place",
-                f,
-                "",
-                f"{f}: new file outside the Touches: line of {spec} {touches}",
-            )
-            for f in new
-            if not ac.matches(f, touches)
-        ]
-    plan = ac.load_json(ac.arch_path(root, "plan.json"))
-    if not plan or not plan.get("place"):
-        return [
-            sc.violation(
-                "place",
-                f,
-                "",
-                f"{f}: new file but there is no spec Touches: line and no architecture plan (.arch/plan.json with a place list)",
-            )
-            for f in new
-        ]
-    return [
-        sc.violation(
-            "place",
-            f,
-            "",
-            f"{f}: new file outside the plan's place list {plan['place']}",
-        )
-        for f in new
-        if not ac.matches(f, plan["place"])
-    ]
+    """New files must sit inside the spec's or plan's place list (or carry an exception); see arch_places."""
+    import arch_places
+
+    return arch_places.check_places(root, canon, base)
 
 
 def check_policy(root, base=None):

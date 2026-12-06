@@ -7,6 +7,7 @@ value is a divergence. Standard library only: Python is read with `ast`; TypeScr
 
 import ast
 import hashlib
+import os
 import re
 from collections import defaultdict
 from pathlib import Path
@@ -33,6 +34,7 @@ SKIP_DIRS = {
     "venv",
     "__pycache__",
     ".worktrees",
+    ".claude",
     "coverage",
     "generated",
     "migrations",
@@ -482,16 +484,19 @@ EXTRACTORS = {
 
 def source_files(root):
     """Source files in the three languages, test files and generated folders left out. Returns (rel path, lang)."""
-    root = Path(root)
+    root = str(root)
     out = []
-    for p in sorted(root.rglob("*")):
-        if p.suffix not in LANGS or not p.is_file():
-            continue
-        rel = p.relative_to(root).as_posix()
-        if any(part in SKIP_DIRS for part in rel.split("/")[:-1]):
-            continue
-        out.append((rel, LANGS[p.suffix]))
-    return out
+    for here, dirs, files in os.walk(root):
+        # never enter a skipped folder
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        for name in sorted(files):
+            suffix = Path(name).suffix
+            if suffix not in LANGS:
+                continue
+            p = Path(here) / name
+            if p.is_file():
+                out.append((p.relative_to(root).as_posix(), LANGS[suffix]))
+    return sorted(out)
 
 
 def extract_file(root, rel, lang):
